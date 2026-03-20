@@ -24,4 +24,11 @@ void i2c_slave_handler_init(void);
  */
 bool i2c_slave_process_updates(void);
 
+/**
+ * Check if the command watchdog has timed out.
+ * Returns true if no motor/servo command has been received for
+ * longer than the watchdog period (motors should be stopped).
+ */
+bool i2c_slave_watchdog_expired(void);
+
 #endif /* I2C_SLAVE_HANDLER_H */

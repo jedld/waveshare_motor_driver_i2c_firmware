@@ -46,17 +46,27 @@ int main(void) {
     absolute_time_t next_blink = get_absolute_time();
     absolute_time_t activity_deadline = get_absolute_time(); /* no activity yet */
     bool activity_flash = false;
+    bool watchdog_stopped = false;  /* true after watchdog kills motors */
 
     while (true) {
         /* Process any pending motor/servo commands from I2C writes */
         bool got_update = i2c_slave_process_updates();
 
         if (got_update) {
+            watchdog_stopped = false;  /* master is alive again */
             /* Flash LED on for a brief pulse to indicate the command */
             gpio_put(PICO_DEFAULT_LED_PIN, true);
             activity_flash = true;
             next_blink = make_timeout_time_ms(ACTIVITY_FLASH_MS);
             activity_deadline = make_timeout_time_ms(ACTIVITY_TIMEOUT_MS);
+        }
+
+        /* Command watchdog: if no motor/servo command has arrived for
+         * CMD_WATCHDOG_MS, force all motors off.  This prevents runaway
+         * motors when the I2C master crashes or the bus is severed. */
+        if (!watchdog_stopped && i2c_slave_watchdog_expired()) {
+            motor_stop_all();
+            watchdog_stopped = true;
         }
 
         /* LED timing */

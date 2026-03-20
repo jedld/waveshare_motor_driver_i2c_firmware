@@ -43,6 +43,6 @@
 
 /* Constants */
 #define DEVICE_ID         0xA4
-#define FW_VERSION        0x01
+#define FW_VERSION        0x02
 
 #endif /* I2C_REGISTERS_H */

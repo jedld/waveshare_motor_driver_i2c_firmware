@@ -17,6 +17,11 @@
 #include "pico/stdlib.h"
 #include <string.h>
 
+/* Command watchdog — if no motor/servo command is received within this
+ * period, the main loop should stop all motors.  This prevents runaway
+ * motors when the I2C master disappears (e.g. Pico crash/reboot). */
+#define CMD_WATCHDOG_MS  2000u
+
 /* Register storage */
 static volatile uint8_t registers[REG_COUNT];
 
@@ -28,6 +33,9 @@ static volatile bool address_written;
 static volatile bool motor_dirty[NUM_MOTORS];
 static volatile bool servo_dirty[NUM_SERVOS];
 static volatile bool stop_all_dirty;
+
+/* Timestamp of the last motor/servo command received via I2C. */
+static volatile uint32_t last_cmd_time_ms;
 
 /* ISR callback for I2C slave events */
 static void slave_callback(i2c_inst_t *i2c, i2c_slave_event_t event) {
@@ -46,10 +54,13 @@ static void slave_callback(i2c_inst_t *i2c, i2c_slave_event_t event) {
                 /* Flag the appropriate update */
                 if (reg_address >= REG_MOTOR1 && reg_address <= REG_MOTOR4) {
                     motor_dirty[reg_address - REG_MOTOR1] = true;
+                    last_cmd_time_ms = to_ms_since_boot(get_absolute_time());
                 } else if (reg_address >= REG_SERVO1 && reg_address <= REG_SERVO4) {
                     servo_dirty[reg_address - REG_SERVO1] = true;
+                    last_cmd_time_ms = to_ms_since_boot(get_absolute_time());
                 } else if (reg_address == REG_MOTOR_STOP) {
                     stop_all_dirty = true;
+                    last_cmd_time_ms = to_ms_since_boot(get_absolute_time());
                 }
             }
             reg_address++; /* auto-increment */
@@ -87,6 +98,7 @@ void i2c_slave_handler_init(void) {
     stop_all_dirty = false;
     address_written = false;
     reg_address = 0;
+    last_cmd_time_ms = to_ms_since_boot(get_absolute_time());
 
     /* Set up I2C1 pins */
     gpio_set_function(SLAVE_SDA_PIN, GPIO_FUNC_I2C);
@@ -136,4 +148,10 @@ bool i2c_slave_process_updates(void) {
     }
 
     return did_work;
+}
+
+bool i2c_slave_watchdog_expired(void) {
+    uint32_t now_ms = to_ms_since_boot(get_absolute_time());
+    uint32_t last   = last_cmd_time_ms;  /* volatile read */
+    return (now_ms - last) >= CMD_WATCHDOG_MS;
 }

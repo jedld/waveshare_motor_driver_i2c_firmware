@@ -10,15 +10,21 @@
 #include "pico/stdlib.h"
 #include <math.h>
 
+// I2C timeout for PCA9685 register writes.  At 100 kHz a single 2-byte
+// write takes ~200 µs; 1 ms gives comfortable margin without blocking
+// the main loop for long if the bus is stuck.
+#define PCA9685_I2C_TIMEOUT_US  1000u
+
 static void write_reg(i2c_inst_t *i2c, uint8_t addr, uint8_t reg, uint8_t val) {
     uint8_t buf[2] = {reg, val};
-    i2c_write_blocking(i2c, addr, buf, 2, false);
+    i2c_write_timeout_us(i2c, addr, buf, 2, false, PCA9685_I2C_TIMEOUT_US);
 }
 
 static uint8_t read_reg(i2c_inst_t *i2c, uint8_t addr, uint8_t reg) {
-    uint8_t val;
-    i2c_write_blocking(i2c, addr, &reg, 1, true);
-    i2c_read_blocking(i2c, addr, &val, 1, false);
+    uint8_t val = 0;
+    if (i2c_write_timeout_us(i2c, addr, &reg, 1, true, PCA9685_I2C_TIMEOUT_US) == 1) {
+        i2c_read_timeout_us(i2c, addr, &val, 1, false, PCA9685_I2C_TIMEOUT_US);
+    }
     return val;
 }
 
@@ -67,22 +73,26 @@ void pca9685_set_pwm(i2c_inst_t *i2c, uint8_t addr, uint8_t channel,
 void pca9685_set_duty(i2c_inst_t *i2c, uint8_t addr, uint8_t channel,
                       uint16_t duty) {
     if (duty == 0) {
-        /* OFF: SetPWM(ch, 0, 0) — matches Waveshare SetLevel(ch, 0) */
-        set_pwm_raw(i2c, addr, channel, 0, 0);
+        /* Full OFF: set bit 12 of OFF register, clear ON register.
+         * Per PCA9685 datasheet §7.3.3: when LEDn_OFF[12] = 1 the output
+         * is forced fully off regardless of other register values. */
+        set_pwm_raw(i2c, addr, channel, 0, 0x1000);
     } else if (duty >= 4095) {
-        /* Full ON: SetPWM(ch, 0, 4095) — matches Waveshare SetLevel(ch, 1) */
-        set_pwm_raw(i2c, addr, channel, 0, 4095);
+        /* Full ON: set bit 12 of ON register, clear OFF full-off bit.
+         * Per PCA9685 datasheet §7.3.3: when LEDn_ON[12] = 1 the output
+         * is forced fully on.  ON takes precedence over OFF. */
+        set_pwm_raw(i2c, addr, channel, 0x1000, 0);
     } else {
         set_pwm_raw(i2c, addr, channel, 0, duty);
     }
 }
 
 void pca9685_set_full_on(i2c_inst_t *i2c, uint8_t addr, uint8_t channel) {
-    /* SetLevel(ch, 1) → SetPWM(ch, 0, 4095) — matches Waveshare */
-    set_pwm_raw(i2c, addr, channel, 0, 4095);
+    /* Full ON: bit 12 of ON register = 1, takes precedence over OFF */
+    set_pwm_raw(i2c, addr, channel, 0x1000, 0);
 }
 
 void pca9685_set_full_off(i2c_inst_t *i2c, uint8_t addr, uint8_t channel) {
-    /* SetLevel(ch, 0) → SetPWM(ch, 0, 0) — matches Waveshare */
-    set_pwm_raw(i2c, addr, channel, 0, 0);
+    /* Full OFF: bit 12 of OFF register = 1, clears output */
+    set_pwm_raw(i2c, addr, channel, 0, 0x1000);
 }
